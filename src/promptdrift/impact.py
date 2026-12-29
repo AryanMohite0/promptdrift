@@ -209,11 +209,21 @@ def calculate_impact_radius(
     affected = counts["REGRESSED"] + counts["IMPROVED"] + counts["CHANGED_BUT_VALID"]
     impact_pct = round((affected / evaluated_total) * 100, 1) if evaluated_total > 0 else 0.0
 
-    # Calculate overall latency and cost deltas
+    # Calculate overall latency, cost and token deltas
     total_curr_lat = sum(r.latency_ms for r in report.tests)
     total_base_lat = 0.0
     total_curr_cost = sum(r.estimated_cost_usd or 0.0 for r in report.tests)
     total_base_cost = 0.0
+    # A run that does not report usage (Ollama and friends leave these None)
+    # has no token delta to report; counting it as zero usage would show a
+    # -100% change that never happened.
+    have_curr_tokens = all(
+        r.input_tokens is not None and r.output_tokens is not None for r in report.tests
+    )
+    total_curr_in = sum(r.input_tokens or 0 for r in report.tests)
+    total_base_in = 0.0
+    total_curr_out = sum(r.output_tokens or 0 for r in report.tests)
+    total_base_out = 0.0
 
     if baseline:
         for r in report.tests:
@@ -221,6 +231,8 @@ def calculate_impact_radius(
             if b:
                 total_base_lat += float(b.metrics.get("latency_ms") or 0.0)
                 total_base_cost += float(b.metrics.get("estimated_cost_usd") or 0.0)
+                total_base_in += float(b.metrics.get("input_tokens") or 0)
+                total_base_out += float(b.metrics.get("output_tokens") or 0)
 
     lat_pct = (
         round(((total_curr_lat - total_base_lat) / total_base_lat) * 100, 1)
@@ -230,6 +242,16 @@ def calculate_impact_radius(
     cost_pct = (
         round(((total_curr_cost - total_base_cost) / total_base_cost) * 100, 1)
         if total_base_cost > 0
+        else 0.0
+    )
+    input_tokens_pct = (
+        round(((total_curr_in - total_base_in) / total_base_in) * 100, 1)
+        if have_curr_tokens and total_base_in > 0
+        else 0.0
+    )
+    output_tokens_pct = (
+        round(((total_curr_out - total_base_out) / total_base_out) * 100, 1)
+        if have_curr_tokens and total_base_out > 0
         else 0.0
     )
 
@@ -246,6 +268,8 @@ def calculate_impact_radius(
         impact_radius_percentage=impact_pct,
         latency_pct_change=lat_pct,
         cost_pct_change=cost_pct,
+        input_tokens_pct_change=input_tokens_pct,
+        output_tokens_pct_change=output_tokens_pct,
         category_breakdown=category_breakdown,
         scenarios=scenarios,
         current_git_sha=current_git_sha,
